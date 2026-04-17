@@ -290,8 +290,49 @@
       }
     }
 
-    // Drag to rotate
-    var rotX = 0.2, rotY = -0.4;
+    // Compute initial rotation to show the most validators
+    // Find the longitude that maximizes visible nodes (within ±90° of center)
+    function computeBestRotation(vals) {
+      if (!vals || vals.length === 0) return { rotX: 0.15, rotY: 0.15 };
+      var bestLon = 0, bestCount = 0;
+      // Test every 10° of longitude
+      for (var testLon = -180; testLon < 180; testLon += 10) {
+        var count = 0;
+        for (var i = 0; i < vals.length; i++) {
+          var diff = vals[i].lon - testLon;
+          // Wrap to [-180, 180]
+          while (diff > 180) diff -= 360;
+          while (diff < -180) diff += 360;
+          if (Math.abs(diff) <= 90) count++;
+        }
+        if (count > bestCount) {
+          bestCount = count;
+          bestLon = testLon;
+        }
+      }
+      // Convert longitude to globe Y rotation
+      // rotY=0 shows lon=0 (Greenwich), negative rotY rotates east
+      var rotY = -bestLon * Math.PI / 180;
+      // Slight tilt to show both hemispheres
+      var avgLat = 0;
+      var n = 0;
+      for (var i = 0; i < vals.length; i++) {
+        var diff = vals[i].lon - bestLon;
+        while (diff > 180) diff -= 360;
+        while (diff < -180) diff += 360;
+        if (Math.abs(diff) <= 90) {
+          avgLat += vals[i].lat;
+          n++;
+        }
+      }
+      avgLat = n > 0 ? avgLat / n : 20;
+      // Clamp tilt so we don't look at a pole
+      var rotX = Math.max(-0.4, Math.min(0.4, avgLat * Math.PI / 180 * 0.5));
+      return { rotX: rotX, rotY: rotY };
+    }
+
+    var bestRot = computeBestRotation(validators);
+    var rotX = bestRot.rotX, rotY = bestRot.rotY;
     var targetRotX = rotX, targetRotY = rotY;
     var dragging = false;
     var lastX = 0, lastY = 0;
