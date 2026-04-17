@@ -276,63 +276,6 @@
   .bb-k { color: var(--text-dim); }
   .bb-v { color: var(--text-mut); }
 
-  /* Tweaks */
-  .tweaks-toggle {
-    background: none; border: 1px solid var(--border-2); color: var(--text-mut);
-    font-family: "JetBrains Mono", monospace; font-size: 10px;
-    padding: 4px 10px; border-radius: 4px; cursor: pointer;
-    letter-spacing: 0.1em; text-transform: uppercase;
-    transition: all 0.15s;
-  }
-  .tweaks-toggle:hover { color: var(--text); border-color: rgba(120,150,200,0.3); }
-  .tweaks-toggle.active { background: rgba(94, 215, 255, 0.08); color: var(--text); }
-  .tweaks-panel {
-    position: fixed; bottom: 60px; right: 20px;
-    width: 260px;
-    background: var(--panel-2);
-    border: 1px solid var(--border-2);
-    border-radius: 8px;
-    padding: 14px 16px;
-    backdrop-filter: blur(14px);
-    z-index: 100;
-    display: none;
-  }
-  .tweaks-panel.open { display: block; }
-  .tweaks-title {
-    font-size: 10px; letter-spacing: 0.22em; text-transform: uppercase;
-    color: var(--text-dim); margin-bottom: 14px;
-  }
-  .tweak-row { margin-bottom: 14px; }
-  .tweak-row:last-child { margin-bottom: 0; }
-  .tweak-label { font-size: 11px; color: var(--text-mut); margin-bottom: 8px; }
-  .seg {
-    display: flex; border: 1px solid var(--border-2); border-radius: 4px; overflow: hidden;
-  }
-  .seg button {
-    flex: 1; background: transparent; border: 0; color: var(--text-mut);
-    font-family: "Inter", sans-serif; font-size: 11px;
-    padding: 6px 8px; cursor: pointer;
-    transition: all 0.15s;
-  }
-  .seg button:hover { color: var(--text); }
-  .seg button.active { background: rgba(94, 215, 255, 0.12); color: var(--text); }
-  .slider {
-    -webkit-appearance: none; appearance: none; width: 100%;
-    height: 4px; background: rgba(255,255,255,0.08); border-radius: 2px;
-    outline: none;
-  }
-  .slider::-webkit-slider-thumb {
-    -webkit-appearance: none; appearance: none;
-    width: 12px; height: 12px; border-radius: 50%;
-    background: var(--tier-1); cursor: pointer;
-    box-shadow: 0 0 8px var(--tier-1);
-  }
-  .slider::-moz-range-thumb {
-    width: 12px; height: 12px; border-radius: 50%;
-    background: var(--tier-1); cursor: pointer; border: 0;
-    box-shadow: 0 0 8px var(--tier-1);
-  }
-
   /* Loading overlay */
   .loading-overlay {
     position: fixed; inset: 0; z-index: 200;
@@ -503,35 +446,10 @@
       <span><span class="bb-k">MSG/S</span> <span class="bb-v" id="bb-msgs">&mdash;</span></span>
     </div>
     <div class="bb-right">
-      <button class="tweaks-toggle" id="tweaks-btn">Tweaks</button>
       <span><span class="bb-k">NETWORK</span> <span class="bb-v">PUBNET</span></span>
       <span><span class="bb-k">DATA</span> <span class="bb-v">horizon + radar</span></span>
     </div>
   </footer>
-</div>
-
-<!-- Tweaks panel -->
-<div class="tweaks-panel" id="tweaks">
-  <div class="tweaks-title">Tweaks</div>
-  <div class="tweak-row">
-    <div class="tweak-label">Globe style</div>
-    <div class="seg" data-seg="style">
-      <button data-v="dots">Dots</button>
-      <button data-v="wireframe">Wireframe</button>
-      <button data-v="topographic" class="active">Topo</button>
-    </div>
-  </div>
-  <div class="tweak-row">
-    <div class="tweak-label">Message rate &middot; <span class="mono" id="rate-val">1.2&times;</span></div>
-    <input type="range" min="0.2" max="3" step="0.1" value="1.2" class="slider" id="rate-slider" />
-  </div>
-  <div class="tweak-row">
-    <div class="tweak-label">Arcs</div>
-    <div class="seg" data-seg="arcs">
-      <button data-v="on" class="active">Visible</button>
-      <button data-v="off">Hidden</button>
-    </div>
-  </div>
 </div>
 
 <script src="data.js"></script>
@@ -798,7 +716,7 @@
         },
       });
 
-      globe.setStyle("topographic");
+      globe.setStyle("wireframe");
       populateLeftPanel(validators, data.organizations);
       populateRadarStats(data.network);
       populateBottomBar(validators);
@@ -870,39 +788,6 @@
 
   init();
 
-  // ============== Tweaks ==============
-  var panel = document.getElementById("tweaks");
-  var tweaksBtn = document.getElementById("tweaks-btn");
-  tweaksBtn.addEventListener("click", function () {
-    var open = panel.classList.toggle("open");
-    tweaksBtn.classList.toggle("active", open);
-  });
-
-  // Globe style segmented
-  panel.querySelectorAll("[data-seg='style'] button").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      panel.querySelectorAll("[data-seg='style'] button").forEach(function (b) { b.classList.remove("active"); });
-      btn.classList.add("active");
-      if (globe) globe.setStyle(btn.dataset.v);
-    });
-  });
-
-  // Rate slider
-  var slider = document.getElementById("rate-slider");
-  var rateVal = document.getElementById("rate-val");
-  slider.addEventListener("input", function () {
-    msgRate = Number(slider.value);
-    rateVal.textContent = msgRate.toFixed(1) + "\u00d7";
-  });
-
-  // Arcs on/off
-  panel.querySelectorAll("[data-seg='arcs'] button").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      panel.querySelectorAll("[data-seg='arcs'] button").forEach(function (b) { b.classList.remove("active"); });
-      btn.classList.add("active");
-      showArcs = btn.dataset.v === "on";
-    });
-  });
 })();
 </script>
 </body>
