@@ -6,6 +6,9 @@
   "scripts": {
     "start": "node server.js"
   },
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "dependencies": {
     "@stellar/stellar-base": "^12.1.1",
     "@stellarbeat/js-stellar-node-connector": "^7.0.1",
