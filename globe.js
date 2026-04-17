@@ -311,8 +311,8 @@
         }
       }
       // Convert longitude to globe Y rotation
-      // rotY=0 shows lon=0 (Greenwich), negative rotY rotates east
-      var rotY = -bestLon * Math.PI / 180;
+      // At rotY=0, camera faces lon=-90 (Pacific). Offset by -π/2 to correct.
+      var rotY = -Math.PI / 2 - bestLon * Math.PI / 180;
       // Slight tilt to show both hemispheres
       var avgLat = 0;
       var n = 0;
