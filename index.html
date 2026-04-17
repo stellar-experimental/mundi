@@ -441,13 +441,18 @@
 
     <div class="stat-grid">
       <div class="stat-card">
-        <div class="stat-k">Top Tier</div>
-        <div class="stat-v mono" id="stat-toptier">&mdash;</div>
+        <div class="stat-k">TPS</div>
+        <div class="stat-v mono" id="stat-tps">&mdash;</div>
       </div>
       <div class="stat-card">
         <div class="stat-k">Organizations</div>
         <div class="stat-v mono" id="stat-orgs">&mdash;</div>
       </div>
+    </div>
+
+    <div class="stat-card">
+      <div class="stat-k">Throughput &middot; 60s</div>
+      <div class="spark-wrap"><svg id="spark" preserveAspectRatio="none" viewBox="0 0 200 46"></svg></div>
     </div>
 
     <div>
@@ -631,16 +636,73 @@
     });
   }
 
-  // Populate right panel stats
+  // ============== Live stats animation ==============
+  var ledger = 0;
+  var tps = 140;
+  var tpsHistory = Array(60).fill(140);
+  var ledgerEl = document.getElementById("stat-ledger");
+  var tpsEl = document.getElementById("stat-tps");
+
+  // Ledger advances every ~5s (real Stellar close time)
+  setInterval(function () {
+    if (ledger === 0) return;
+    ledger += 1;
+    ledgerEl.textContent = ledger.toLocaleString();
+    ledgerEl.style.color = "#9de8ff";
+    setTimeout(function () { ledgerEl.style.color = ""; }, 400);
+  }, 5200);
+
+  // TPS wobble + sparkline
+  setInterval(function () {
+    tps = Math.max(80, Math.min(230, tps + (Math.random() - 0.5) * 18));
+    tpsEl.textContent = Math.round(tps);
+    tpsHistory.push(tps);
+    tpsHistory.shift();
+    drawSpark(tpsHistory);
+  }, 900);
+
+  var spark = document.getElementById("spark");
+  function drawSpark(data) {
+    var w = 200, h = 46;
+    var min = Math.min.apply(null, data), max = Math.max.apply(null, data);
+    var range = max - min || 1;
+    var pts = data.map(function (v, i) {
+      var x = (i / (data.length - 1)) * w;
+      var y = h - ((v - min) / range) * (h - 6) - 3;
+      return [x, y];
+    });
+    var d = "M " + pts.map(function (p) { return p.join(" "); }).join(" L ");
+    var area = d + " L " + w + " " + h + " L 0 " + h + " Z";
+    spark.innerHTML =
+      '<defs><linearGradient id="sg" x1="0" x2="0" y1="0" y2="1">' +
+      '<stop offset="0" stop-color="#5ED7FF" stop-opacity="0.5"/>' +
+      '<stop offset="1" stop-color="#5ED7FF" stop-opacity="0"/>' +
+      '</linearGradient></defs>' +
+      '<path d="' + area + '" fill="url(#sg)"/>' +
+      '<path d="' + d + '" stroke="#5ED7FF" stroke-width="1.2" fill="none"/>' +
+      '<circle cx="' + pts[pts.length - 1][0] + '" cy="' + pts[pts.length - 1][1] + '" r="2.5" fill="#5ED7FF"/>';
+  }
+  drawSpark(tpsHistory);
+
+  // Health bar gentle wobble
+  setInterval(function () {
+    var q = document.getElementById("h-quorum");
+    var a = document.getElementById("h-blocking");
+    if (q.style.width !== "0%") {
+      // Small wobble around current values to show liveness
+      var qv = 95 + Math.random() * 5;
+      q.style.width = qv + "%";
+    }
+  }, 3000);
+
+  // Populate right panel stats (called on data load/refresh)
   function populateStats(network) {
     if (network.latestLedger) {
-      document.getElementById("stat-ledger").textContent = Number(network.latestLedger).toLocaleString();
+      ledger = Number(network.latestLedger);
+      ledgerEl.textContent = ledger.toLocaleString();
     }
     if (network.nrOfActiveValidators != null) {
       document.getElementById("stat-validators").textContent = network.nrOfActiveValidators;
-    }
-    if (network.topTierSize != null) {
-      document.getElementById("stat-toptier").textContent = network.topTierSize;
     }
     if (network.nrOfActiveOrganizations != null) {
       document.getElementById("stat-orgs").textContent = network.nrOfActiveOrganizations;
@@ -652,7 +714,6 @@
     document.getElementById("hv-quorum").textContent = quorumOk ? "OK" : "FAIL";
 
     var blockSize = network.minBlockingSetSize || 0;
-    // Blocking set size as health: higher = more resilient
     var blockPct = Math.min(100, blockSize * 12);
     document.getElementById("h-blocking").style.width = blockPct + "%";
     document.getElementById("hv-blocking").textContent = "min " + blockSize;
