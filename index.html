@@ -215,10 +215,6 @@
   .stat-delta { font-size: 11px; color: var(--ok); margin-left: 6px; font-family: "JetBrains Mono", monospace; }
   .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
-  /* Sparkline */
-  .spark-wrap { position: relative; height: 46px; margin-top: 10px; }
-  .spark-wrap svg { width: 100%; height: 100%; display: block; overflow: visible; }
-
   /* Consensus health */
   .health-rows { display: flex; flex-direction: column; gap: 10px; }
   .health-row {
@@ -384,8 +380,8 @@
 
     <div class="stat-grid">
       <div class="stat-card">
-        <div class="stat-k">TPS</div>
-        <div class="stat-v mono" id="stat-tps">&mdash;</div>
+        <div class="stat-k">Top Tier</div>
+        <div class="stat-v mono" id="stat-toptier">&mdash;</div>
       </div>
       <div class="stat-card">
         <div class="stat-k">Organizations</div>
@@ -394,11 +390,6 @@
     </div>
 
     <div class="stat-card">
-      <div class="stat-k">Throughput &middot; <span id="spark-label">real TPS per ledger</span></div>
-      <div class="spark-wrap"><svg id="spark" preserveAspectRatio="none" viewBox="0 0 200 46"></svg></div>
-    </div>
-
-    <div class="stat-card" style="margin-top: -10px;">
       <div class="health-row" style="font-size:11px;">
         <span class="health-label">capacity</span>
         <div class="health-bar"><div class="health-fill" id="h-capacity" style="width: 0%"></div></div>
@@ -568,6 +559,9 @@
     if (network.nrOfActiveValidators != null) {
       document.getElementById("stat-validators").textContent = network.nrOfActiveValidators;
     }
+    if (network.topTierSize != null) {
+      document.getElementById("stat-toptier").textContent = network.topTierSize;
+    }
     if (network.nrOfActiveOrganizations != null) {
       document.getElementById("stat-orgs").textContent = network.nrOfActiveOrganizations;
     }
@@ -599,50 +593,13 @@
     document.getElementById("bb-orgs").textContent = orgSet.size;
   }
 
-  // ============== Horizon: real-time ledger + TPS ==============
-  var tpsHistory = [];
-  var prevLedger = null;
-  var spark = document.getElementById("spark");
-
-  function drawSpark(data) {
-    var w = 200, h = 46;
-    if (data.length < 2) return;
-    var min = Math.min.apply(null, data), max = Math.max.apply(null, data);
-    var range = max - min || 1;
-    var pts = data.map(function (v, i) {
-      var x = (i / (data.length - 1)) * w;
-      var y = h - ((v - min) / range) * (h - 6) - 3;
-      return [x, y];
-    });
-    var d = "M " + pts.map(function (p) { return p.join(" "); }).join(" L ");
-    var area = d + " L " + w + " " + h + " L 0 " + h + " Z";
-    spark.innerHTML =
-      '<defs><linearGradient id="sg" x1="0" x2="0" y1="0" y2="1">' +
-      '<stop offset="0" stop-color="#5ED7FF" stop-opacity="0.5"/>' +
-      '<stop offset="1" stop-color="#5ED7FF" stop-opacity="0"/>' +
-      '</linearGradient></defs>' +
-      '<path d="' + area + '" fill="url(#sg)"/>' +
-      '<path d="' + d + '" stroke="#5ED7FF" stroke-width="1.2" fill="none"/>' +
-      '<circle cx="' + pts[pts.length - 1][0] + '" cy="' + pts[pts.length - 1][1] + '" r="2.5" fill="#5ED7FF"/>';
-  }
-
+  // ============== Horizon: real-time ledger ==============
   function onLedgerClose(ledger) {
     // Update ledger number (real, from Horizon)
     document.getElementById("stat-ledger").textContent = ledger.sequence.toLocaleString();
     var ledgerEl = document.getElementById("stat-ledger");
     ledgerEl.style.color = "#9de8ff";
     setTimeout(function () { ledgerEl.style.color = ""; }, 400);
-
-    // Compute real TPS
-    if (prevLedger) {
-      var tps = StellarData.computeTps(prevLedger, ledger);
-      document.getElementById("stat-tps").textContent = tps.toFixed(1);
-
-      tpsHistory.push(tps);
-      if (tpsHistory.length > 60) tpsHistory.shift();
-      drawSpark(tpsHistory);
-    }
-    prevLedger = ledger;
 
     // If no overlay WebSocket, fall back to quorum-edge arcs on ledger close
     if (!overlayConnected && globe && showArcs && quorumEdges.length > 0) {
@@ -676,6 +633,22 @@
     });
   }
 
+  // Throttle arcs to avoid overwhelming the renderer
+  // Allow up to MAX_ARCS_PER_SEC, sample the rest
+  var MAX_ARCS_PER_SEC = 20;
+  var arcBudget = MAX_ARCS_PER_SEC;
+  setInterval(function () { arcBudget = MAX_ARCS_PER_SEC; }, 1000);
+
+  // Pre-build per-validator edge lookup for fast arc routing
+  var edgesByValidator = {};
+  function buildEdgeLookup() {
+    edgesByValidator = {};
+    quorumEdges.forEach(function (e) {
+      if (!edgesByValidator[e[0]]) edgesByValidator[e[0]] = [];
+      edgesByValidator[e[0]].push(e);
+    });
+  }
+
   function onSCPMessage(msg) {
     var idx = pubKeyToIdx[msg.validator];
     if (idx === undefined) return; // validator not in our set
@@ -683,13 +656,13 @@
     var v = validators[idx];
     msgCounter++;
 
-    // For externalize messages, arc to a random quorum peer of this validator
-    if (msg.scpType === "externalize" && globe && showArcs) {
-      // Find quorum edges from this validator
-      var peerEdges = quorumEdges.filter(function (e) { return e[0] === idx; });
-      if (peerEdges.length > 0) {
-        var edge = peerEdges[Math.floor(Math.random() * peerEdges.length)];
+    // Fire arc for ANY SCP message type (all are real overlay traffic)
+    if (globe && showArcs && arcBudget > 0) {
+      var edges = edgesByValidator[idx];
+      if (edges && edges.length > 0) {
+        var edge = edges[Math.floor(Math.random() * edges.length)];
         globe.spawnArc(edge[0], edge[1]);
+        arcBudget--;
       }
     }
 
@@ -772,22 +745,6 @@
       populateRadarStats(data.network);
       populateBottomBar(validators);
 
-      // Seed TPS sparkline with real recent ledger history
-      var recentLedgers = await StellarData.fetchRecentLedgers(30);
-      for (var i = 1; i < recentLedgers.length; i++) {
-        var tps = StellarData.computeTps(recentLedgers[i - 1], recentLedgers[i]);
-        tpsHistory.push(tps);
-      }
-      if (tpsHistory.length > 0) {
-        drawSpark(tpsHistory);
-        document.getElementById("stat-tps").textContent = tpsHistory[tpsHistory.length - 1].toFixed(1);
-      }
-      if (recentLedgers.length > 0) {
-        var latest = recentLedgers[recentLedgers.length - 1];
-        prevLedger = latest;
-        document.getElementById("stat-ledger").textContent = latest.sequence.toLocaleString();
-      }
-
       // Fetch fee stats for capacity
       StellarData.fetchFeeStats().then(function (fees) {
         if (fees) {
@@ -802,6 +759,7 @@
 
       // Build pubkey -> index map for SCP message routing
       buildPubKeyIndex();
+      buildEdgeLookup();
 
       // Connect to SCP overlay bridge (WebSocket)
       StellarData.connectSCPStream({
@@ -836,6 +794,7 @@
           populateRadarStats(fresh.network);
           populateBottomBar(validators);
           buildPubKeyIndex();
+      buildEdgeLookup();
         } catch (e) {
           console.warn("Radar refresh failed:", e);
         }
