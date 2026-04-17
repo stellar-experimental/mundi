@@ -2,7 +2,7 @@
 
 ## Project overview
 
-Quasar — a real-time 3D globe visualization of the Stellar validator network. Pure HTML/CSS/JS (no build step, no framework). Serves as a static site.
+Mundi — a real-time 3D globe visualization of the Stellar validator network. Pure HTML/CSS/JS (no build step, no framework). Serves as a static site.
 
 ## Architecture
 

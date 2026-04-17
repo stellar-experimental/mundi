@@ -1,4 +1,4 @@
-# Quasar — Stellar Validator Observatory
+# Mundi — Stellar Validator Observatory
 
 A real-time 3D globe visualization of the [Stellar](https://stellar.org) validator network, powered by live data from [Obsrvr Radar](https://radar.withobsrvr.com/).
 

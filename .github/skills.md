@@ -2,7 +2,7 @@
 
 ## What this project does
 
-Quasar is a browser-based visualization tool for the Stellar blockchain's validator network. It renders a 3D globe showing where validators are located geographically and animates the SCP (Stellar Consensus Protocol) message flow between them.
+Mundi is a browser-based visualization tool for the Stellar blockchain's validator network. It renders a 3D globe showing where validators are located geographically and animates the SCP (Stellar Consensus Protocol) message flow between them.
 
 ## Core capabilities
 
