@@ -198,7 +198,7 @@
     padding: 22px 20px;
     border-left: 1px solid var(--border);
     background: linear-gradient(180deg, rgba(10,14,22,0.5), rgba(10,14,22,0.2));
-    overflow-y: auto;
+    overflow: hidden;
     display: flex; flex-direction: column; gap: 22px;
   }
   .right::-webkit-scrollbar { width: 4px; }
@@ -233,12 +233,19 @@
   .health-val { color: var(--text); font-family: "JetBrains Mono", monospace; min-width: 44px; text-align: right; }
 
   /* Message log */
-  .log {
-    max-height: 240px;
-    overflow: hidden;
-    display: flex; flex-direction: column-reverse; gap: 4px;
-    mask-image: linear-gradient(180deg, #000 75%, transparent 100%);
+  .log-wrap {
+    flex: 1; min-height: 0;
+    display: flex; flex-direction: column;
   }
+  .log {
+    flex: 1; min-height: 0;
+    overflow-y: auto;
+    display: flex; flex-direction: column-reverse; gap: 4px;
+    mask-image: linear-gradient(180deg, #000 92%, transparent 100%);
+  }
+  .log::-webkit-scrollbar { width: 3px; }
+  .log::-webkit-scrollbar-track { background: transparent; }
+  .log::-webkit-scrollbar-thumb { background: rgba(120,150,200,0.15); border-radius: 2px; }
   .log-row {
     display: grid; grid-template-columns: 58px 1fr; gap: 10px;
     font-family: "JetBrains Mono", monospace; font-size: 10.5px;
@@ -271,6 +278,30 @@
   .bb-left, .bb-right { display: flex; gap: 22px; align-items: center; }
   .bb-k { color: var(--text-dim); }
   .bb-v { color: var(--text-mut); }
+
+  /* Arc rate slider */
+  .arc-slider-wrap {
+    display: flex; align-items: center; gap: 10px;
+    padding: 4px 0 2px;
+  }
+  .arc-slider-wrap label { font-size: 10px; color: var(--text-dim); letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; }
+  .arc-slider-wrap .mono { font-size: 11px; color: var(--text-mut); min-width: 36px; text-align: right; }
+  .arc-slider {
+    -webkit-appearance: none; appearance: none; flex: 1;
+    height: 3px; background: rgba(255,255,255,0.08); border-radius: 2px;
+    outline: none;
+  }
+  .arc-slider::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--tier-1); cursor: pointer;
+    box-shadow: 0 0 6px var(--tier-1);
+  }
+  .arc-slider::-moz-range-thumb {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--tier-1); cursor: pointer; border: 0;
+    box-shadow: 0 0 6px var(--tier-1);
+  }
 
   /* Loading overlay */
   .loading-overlay {
@@ -423,7 +454,13 @@
       </div>
     </div>
 
-    <div>
+    <div class="arc-slider-wrap">
+      <label>Arcs/s</label>
+      <input type="range" min="5" max="60" step="1" value="20" class="arc-slider" id="arc-slider" />
+      <span class="mono" id="arc-rate-val">20</span>
+    </div>
+
+    <div class="log-wrap">
       <div class="section-label">SCP Messages <span style="opacity:0.5;font-size:9px;letter-spacing:0.1em" id="scp-source">(CONNECTING...)</span></div>
       <div class="log" id="log"></div>
     </div>
@@ -633,11 +670,18 @@
     });
   }
 
-  // Throttle arcs to avoid overwhelming the renderer
-  // Allow up to MAX_ARCS_PER_SEC, sample the rest
-  var MAX_ARCS_PER_SEC = 20;
-  var arcBudget = MAX_ARCS_PER_SEC;
-  setInterval(function () { arcBudget = MAX_ARCS_PER_SEC; }, 1000);
+  // Throttle arcs — controlled by slider
+  var maxArcsPerSec = 20;
+  var arcBudget = maxArcsPerSec;
+  setInterval(function () { arcBudget = maxArcsPerSec; }, 1000);
+
+  // Arc rate slider
+  var arcSlider = document.getElementById("arc-slider");
+  var arcRateVal = document.getElementById("arc-rate-val");
+  arcSlider.addEventListener("input", function () {
+    maxArcsPerSec = Number(arcSlider.value);
+    arcRateVal.textContent = maxArcsPerSec;
+  });
 
   // Pre-build per-validator edge lookup for fast arc routing
   var edgesByValidator = {};
@@ -680,7 +724,7 @@
       '<span class="arr" style="opacity:0.4"> L' + msg.slot + '</span>' +
       '</span>';
     log.prepend(row);
-    while (log.children.length > 18) log.removeChild(log.lastChild);
+    while (log.children.length > 200) log.removeChild(log.lastChild);
   }
 
   // msg/s readout
