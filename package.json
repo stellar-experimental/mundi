@@ -1,0 +1,14 @@
+{
+  "name": "mundi",
+  "version": "0.1.0",
+  "description": "Real-time Stellar validator network globe visualization",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@stellar/stellar-base": "^12.1.1",
+    "@stellarbeat/js-stellar-node-connector": "^7.0.1",
+    "ws": "^8.18.0"
+  }
+}

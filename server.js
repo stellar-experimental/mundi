@@ -1,0 +1,290 @@
+// server.js — Mundi SCP overlay bridge
+// Connects to Stellar overlay network, listens for real SCP messages,
+// forwards them to browser clients via WebSocket, and serves static files.
+
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const { WebSocketServer } = require("ws");
+const { xdr, StrKey, Keypair } = require("@stellar/stellar-base");
+const { createNode } = require("@stellarbeat/js-stellar-node-connector");
+
+const PORT = parseInt(process.env.PORT || "8742", 10);
+const RADAR_API = "https://radar.withobsrvr.com/api/v1";
+const HORIZON = "https://horizon.stellar.org";
+const MAX_OVERLAY_PEERS = 4;
+
+// ============== Static file server ==============
+
+const MIME = {
+  ".html": "text/html",
+  ".js": "application/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+};
+
+function serveStatic(req, res) {
+  let filePath = req.url === "/" ? "/index.html" : req.url;
+  filePath = path.join(__dirname, filePath.split("?")[0]);
+  const ext = path.extname(filePath);
+  const mime = MIME[ext] || "application/octet-stream";
+
+  fs.readFile(filePath, (err, data) => {
+    if (err) {
+      res.writeHead(404);
+      res.end("Not found");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": mime });
+    res.end(data);
+  });
+}
+
+const httpServer = http.createServer(serveStatic);
+
+// ============== WebSocket server ==============
+
+const wss = new WebSocketServer({ server: httpServer });
+const wsClients = new Set();
+
+wss.on("connection", (ws) => {
+  wsClients.add(ws);
+  console.log(`[ws] client connected (${wsClients.size} total)`);
+
+  // Send connection count of overlay peers
+  ws.send(JSON.stringify({
+    type: "overlay_status",
+    connectedPeers: overlayConnections.filter((c) => c.connected).length,
+    totalPeers: overlayConnections.length,
+  }));
+
+  ws.on("close", () => {
+    wsClients.delete(ws);
+    console.log(`[ws] client disconnected (${wsClients.size} total)`);
+  });
+});
+
+function broadcast(msg) {
+  const data = JSON.stringify(msg);
+  for (const ws of wsClients) {
+    if (ws.readyState === 1) ws.send(data);
+  }
+}
+
+// ============== Overlay connection ==============
+
+const overlayConnections = [];
+let scpMessageCount = 0;
+
+async function fetchOverlayInfo() {
+  // Get current overlay version from Horizon
+  const horizonResp = await fetch(HORIZON);
+  const horizonData = await horizonResp.json();
+  const protocolVersion = horizonData.current_protocol_version || 25;
+
+  // Get validator IPs from Radar
+  const radarResp = await fetch(RADAR_API + "/nodes");
+  const nodes = await radarResp.json();
+
+  // Filter to active validators with IP addresses
+  const validators = nodes.filter(
+    (n) => n.isValidator && n.active && n.isValidating && n.ip && n.port
+  );
+
+  // Sort by trust rank (best first) and pick top peers
+  validators.sort((a, b) => (a.trustRank || 999) - (b.trustRank || 999));
+  const peers = validators.slice(0, MAX_OVERLAY_PEERS * 2); // extras in case some fail
+
+  // Get overlay version from the top validators
+  const overlayVersion = Math.max(...peers.map((n) => n.overlayVersion || 35));
+  const overlayMinVersion = Math.min(
+    ...peers.filter((n) => n.overlayMinVersion).map((n) => n.overlayMinVersion)
+  ) || (overlayVersion - 1);
+
+  return {
+    protocolVersion,
+    overlayVersion,
+    overlayMinVersion,
+    peers: peers.map((n) => ({
+      ip: n.ip,
+      port: n.port || 11625,
+      name: n.name || n.publicKey.slice(0, 12),
+      publicKey: n.publicKey,
+    })),
+  };
+}
+
+function parseSCPMessage(stellarMessage) {
+  try {
+    const msgType = stellarMessage.switch();
+    if (msgType.value !== xdr.MessageType.scpMessage().value) return null;
+
+    const envelope = stellarMessage.envelope();
+    const statement = envelope.statement();
+
+    const validatorKey = StrKey.encodeEd25519PublicKey(
+      statement.nodeId().value()
+    );
+    const slot = statement.slotIndex().toString();
+    const pledgeType = statement.pledges().switch();
+
+    let type;
+    if (pledgeType.value === xdr.ScpStatementType.scpStExternalize().value) {
+      type = "externalize";
+    } else if (pledgeType.value === xdr.ScpStatementType.scpStConfirm().value) {
+      type = "confirm";
+    } else if (pledgeType.value === xdr.ScpStatementType.scpStPrepare().value) {
+      type = "prepare";
+    } else if (pledgeType.value === xdr.ScpStatementType.scpStNominate().value) {
+      type = "nominate";
+    } else {
+      return null;
+    }
+
+    return { type, validator: validatorKey, slot };
+  } catch (e) {
+    return null;
+  }
+}
+
+async function connectToOverlay() {
+  console.log("[overlay] fetching network info...");
+  const info = await fetchOverlayInfo();
+  console.log(
+    `[overlay] protocol=${info.protocolVersion} overlay=${info.overlayVersion} peers=${info.peers.length}`
+  );
+
+  const nodeConfig = {
+    network: "Public Global Stellar Network ; September 2015",
+    nodeInfo: {
+      ledgerVersion: info.protocolVersion,
+      overlayVersion: info.overlayVersion,
+      overlayMinVersion: info.overlayMinVersion,
+      versionString: "mundi/0.1",
+    },
+    listeningPort: 11625,
+    receiveSCPMessages: true,
+    receiveTransactionMessages: false,
+    peerFloodReadingCapacity: 200,
+    flowControlSendMoreBatchSize: 40,
+    peerFloodReadingCapacityBytes: 300000,
+    flowControlSendMoreBatchSizeBytes: 100000,
+  };
+
+  const node = createNode(nodeConfig);
+  let connectedCount = 0;
+
+  for (const peer of info.peers) {
+    if (connectedCount >= MAX_OVERLAY_PEERS) break;
+
+    try {
+      console.log(`[overlay] connecting to ${peer.name} (${peer.ip}:${peer.port})...`);
+      const connection = node.connectTo(peer.ip, peer.port);
+
+      const connState = {
+        peer,
+        connection,
+        connected: false,
+      };
+      overlayConnections.push(connState);
+
+      connection.on("connect", (publicKey) => {
+        connState.connected = true;
+        connectedCount++;
+        console.log(`[overlay] connected to ${peer.name} (${publicKey.slice(0, 12)}...)`);
+        broadcast({
+          type: "overlay_status",
+          connectedPeers: overlayConnections.filter((c) => c.connected).length,
+          totalPeers: overlayConnections.length,
+        });
+      });
+
+      connection.on("data", (stellarMessageWork) => {
+        const msg = parseSCPMessage(stellarMessageWork.stellarMessage);
+        if (msg) {
+          scpMessageCount++;
+          broadcast({
+            type: "scp",
+            scpType: msg.type,
+            validator: msg.validator,
+            slot: msg.slot,
+            timestamp: Date.now(),
+          });
+        }
+        // CRITICAL: must call done() for flow control
+        stellarMessageWork.done();
+      });
+
+      connection.on("error", (err) => {
+        console.warn(`[overlay] error from ${peer.name}:`, err.message);
+      });
+
+      connection.on("close", () => {
+        connState.connected = false;
+        console.log(`[overlay] disconnected from ${peer.name}`);
+        broadcast({
+          type: "overlay_status",
+          connectedPeers: overlayConnections.filter((c) => c.connected).length,
+          totalPeers: overlayConnections.length,
+        });
+
+        // Attempt reconnect after 10s
+        setTimeout(() => {
+          console.log(`[overlay] reconnecting to ${peer.name}...`);
+          try {
+            const newConn = node.connectTo(peer.ip, peer.port);
+            connState.connection = newConn;
+            // Re-attach handlers
+            newConn.on("connect", (pk) => {
+              connState.connected = true;
+              console.log(`[overlay] reconnected to ${peer.name}`);
+              broadcast({
+                type: "overlay_status",
+                connectedPeers: overlayConnections.filter((c) => c.connected).length,
+                totalPeers: overlayConnections.length,
+              });
+            });
+            newConn.on("data", (smw) => {
+              const m = parseSCPMessage(smw.stellarMessage);
+              if (m) {
+                scpMessageCount++;
+                broadcast({ type: "scp", scpType: m.type, validator: m.validator, slot: m.slot, timestamp: Date.now() });
+              }
+              smw.done();
+            });
+            newConn.on("error", (e) => console.warn(`[overlay] error from ${peer.name}:`, e.message));
+            newConn.on("close", () => { connState.connected = false; });
+          } catch (e) {
+            console.warn(`[overlay] reconnect failed for ${peer.name}:`, e.message);
+          }
+        }, 10000);
+      });
+
+      connection.on("timeout", () => {
+        console.warn(`[overlay] timeout from ${peer.name}`);
+        connection.destroy();
+      });
+    } catch (e) {
+      console.warn(`[overlay] failed to connect to ${peer.name}:`, e.message);
+    }
+  }
+
+  // Log SCP message rate every 10s
+  setInterval(() => {
+    if (scpMessageCount > 0) {
+      console.log(`[scp] ${scpMessageCount} messages in last 10s (${(scpMessageCount / 10).toFixed(1)}/s)`);
+      scpMessageCount = 0;
+    }
+  }, 10000);
+}
+
+// ============== Start ==============
+
+httpServer.listen(PORT, () => {
+  console.log(`[mundi] http://localhost:${PORT}`);
+  connectToOverlay().catch((err) => {
+    console.error("[overlay] failed to start:", err.message);
+    console.log("[mundi] running without overlay (browser will fall back to Horizon-based arcs)");
+  });
+});

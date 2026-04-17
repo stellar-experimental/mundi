@@ -433,7 +433,7 @@
     </div>
 
     <div>
-      <div class="section-label">SCP Quorum Paths <span style="opacity:0.5;font-size:9px;letter-spacing:0.1em">(ON LEDGER CLOSE)</span></div>
+      <div class="section-label">SCP Messages <span style="opacity:0.5;font-size:9px;letter-spacing:0.1em" id="scp-source">(CONNECTING...)</span></div>
       <div class="log" id="log"></div>
     </div>
   </aside>
@@ -444,6 +444,7 @@
       <span><span class="bb-k">VALIDATORS</span> <span class="bb-v" id="bb-count">&mdash;</span></span>
       <span><span class="bb-k">ORGS</span> <span class="bb-v" id="bb-orgs">&mdash;</span></span>
       <span><span class="bb-k">MSG/S</span> <span class="bb-v" id="bb-msgs">&mdash;</span></span>
+      <span><span class="bb-k">OVERLAY</span> <span class="bb-v" id="bb-overlay">&mdash;</span></span>
     </div>
     <div class="bb-right">
       <span><span class="bb-k">NETWORK</span> <span class="bb-v">PUBNET</span></span>
@@ -643,9 +644,8 @@
     }
     prevLedger = ledger;
 
-    // Fire SCP arc burst — consensus just happened, so validators exchanged messages
-    // Number of arcs proportional to transaction count (busier ledger = more consensus work)
-    if (globe && showArcs && quorumEdges.length > 0) {
+    // If no overlay WebSocket, fall back to quorum-edge arcs on ledger close
+    if (!overlayConnected && globe && showArcs && quorumEdges.length > 0) {
       var arcCount = Math.min(Math.max(3, Math.ceil(ledger.txCount / 20)), 15);
       for (var i = 0; i < arcCount; i++) {
         (function (delay) {
@@ -654,9 +654,60 @@
             globe.spawnArc(edge[0], edge[1]);
             msgCounter++;
           }, delay);
-        })(i * (120 / msgRate));
+        })(i * 120);
       }
     }
+  }
+
+  // ============== Real SCP overlay messages ==============
+  var overlayConnected = false;
+  var pubKeyToIdx = {};
+  var scpTypeColors = {
+    externalize: "var(--ok)",
+    confirm: "var(--tier-1)",
+    prepare: "var(--tier-2)",
+    nominate: "var(--tier-3)",
+  };
+
+  function buildPubKeyIndex() {
+    pubKeyToIdx = {};
+    validators.forEach(function (v, i) {
+      pubKeyToIdx[v.publicKey] = i;
+    });
+  }
+
+  function onSCPMessage(msg) {
+    var idx = pubKeyToIdx[msg.validator];
+    if (idx === undefined) return; // validator not in our set
+
+    var v = validators[idx];
+    msgCounter++;
+
+    // For externalize messages, arc to a random quorum peer of this validator
+    if (msg.scpType === "externalize" && globe && showArcs) {
+      // Find quorum edges from this validator
+      var peerEdges = quorumEdges.filter(function (e) { return e[0] === idx; });
+      if (peerEdges.length > 0) {
+        var edge = peerEdges[Math.floor(Math.random() * peerEdges.length)];
+        globe.spawnArc(edge[0], edge[1]);
+      }
+    }
+
+    // Log to message stream
+    var t = new Date(msg.timestamp);
+    var time = String(t.getSeconds()).padStart(2, "0") + "." + String(t.getMilliseconds()).padStart(3, "0");
+    var row = document.createElement("div");
+    row.className = "log-row";
+    var typeLabel = msg.scpType.toUpperCase().slice(0, 4);
+    row.innerHTML =
+      '<span class="log-time">' + time + '</span>' +
+      '<span class="log-body" style="color:' + (scpTypeColors[msg.scpType] || "var(--text-mut)") + '">' +
+      '<span style="opacity:0.6;font-size:9px;margin-right:4px">' + typeLabel + '</span>' +
+      '<span class="from">' + short(v.name) + '</span>' +
+      '<span class="arr" style="opacity:0.4"> L' + msg.slot + '</span>' +
+      '</span>';
+    log.prepend(row);
+    while (log.children.length > 18) log.removeChild(log.lastChild);
   }
 
   // msg/s readout
@@ -749,6 +800,28 @@
       // Subscribe to real-time ledger stream from Horizon
       StellarData.streamLedgers(onLedgerClose);
 
+      // Build pubkey -> index map for SCP message routing
+      buildPubKeyIndex();
+
+      // Connect to SCP overlay bridge (WebSocket)
+      StellarData.connectSCPStream({
+        onConnect: function () {
+          overlayConnected = true;
+          document.getElementById("status-text").innerHTML = "NETWORK &middot; LIVE &middot; SCP";
+          document.getElementById("scp-source").textContent = "(OVERLAY LIVE)";
+        },
+        onSCP: onSCPMessage,
+        onStatus: function (status) {
+          var el = document.getElementById("bb-overlay");
+          if (el) el.textContent = status.connectedPeers + "/" + status.totalPeers;
+        },
+        onDisconnect: function () {
+          overlayConnected = false;
+          document.getElementById("status-text").innerHTML = "NETWORK &middot; LIVE";
+          document.getElementById("scp-source").textContent = "(HORIZON FALLBACK)";
+        },
+      });
+
       document.getElementById("status-text").innerHTML = "NETWORK &middot; LIVE";
       document.getElementById("loading").classList.add("hidden");
 
@@ -762,6 +835,7 @@
           populateLeftPanel(validators, fresh.organizations);
           populateRadarStats(fresh.network);
           populateBottomBar(validators);
+          buildPubKeyIndex();
         } catch (e) {
           console.warn("Radar refresh failed:", e);
         }

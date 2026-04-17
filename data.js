@@ -195,11 +195,55 @@
     return currLedger.txCount / deltaSec;
   }
 
+  // ============== SCP overlay WebSocket ==============
+
+  // Connect to the local server's WebSocket bridge for real SCP messages.
+  // Falls back gracefully if the server isn't running (static-file mode).
+  function connectSCPStream(callbacks) {
+    var protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    var url = protocol + "//" + location.host;
+    var ws;
+
+    function connect() {
+      ws = new WebSocket(url);
+
+      ws.onopen = function () {
+        console.log("[scp] WebSocket connected to overlay bridge");
+        if (callbacks.onConnect) callbacks.onConnect();
+      };
+
+      ws.onmessage = function (event) {
+        try {
+          var msg = JSON.parse(event.data);
+          if (msg.type === "scp" && callbacks.onSCP) {
+            callbacks.onSCP(msg);
+          } else if (msg.type === "overlay_status" && callbacks.onStatus) {
+            callbacks.onStatus(msg);
+          }
+        } catch (e) {}
+      };
+
+      ws.onclose = function () {
+        console.log("[scp] WebSocket disconnected, retrying in 5s...");
+        if (callbacks.onDisconnect) callbacks.onDisconnect();
+        setTimeout(connect, 5000);
+      };
+
+      ws.onerror = function () {
+        // Suppress errors — onclose will fire and retry
+      };
+    }
+
+    connect();
+    return { get ws() { return ws; } };
+  }
+
   window.StellarData = {
     load: load,
     streamLedgers: streamLedgers,
     fetchRecentLedgers: fetchRecentLedgers,
     fetchFeeStats: fetchFeeStats,
     computeTps: computeTps,
+    connectSCPStream: connectSCPStream,
   };
 })();
