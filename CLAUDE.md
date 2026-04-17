@@ -2,23 +2,30 @@
 
 ## Project overview
 
-Mundi — a real-time 3D globe visualization of the Stellar validator network. Pure HTML/CSS/JS (no build step, no framework). Serves as a static site.
+Mundi — a real-time 3D globe visualization of the Stellar validator network. Node.js server connects to the Stellar overlay network for live SCP messages, serves a Three.js frontend via WebSocket.
 
 ## Architecture
 
-- `index.html` — Main page: layout, CSS, UI logic, starfield, clock, stats, tweaks panel
-- `globe.js` — Three.js 3D globe renderer: continent dots, validator nodes, message arcs, drag-to-rotate, hover tooltips, style switching
-- `data.js` — API layer: Horizon SSE streaming + Radar REST. Ledger events, TPS computation, fee stats, validator topology, tier derivation, quorum adjacency
+- `server.js` — Node.js server: connects to Stellar overlay as watcher peer, receives real SCP messages, forwards via WebSocket, serves static files
+- `index.html` — Main page: layout, CSS, UI logic, starfield, clock, stats, arc rate slider
+- `globe.js` — Three.js 3D globe: wireframe style, continent dots, validator nodes, message arcs, drag-to-rotate, hover tooltips, auto-rotation toward densest validator cluster
+- `data.js` — API layer: Radar REST (validator topology), Horizon SSE (ledger stream), Horizon fee_stats (capacity), WebSocket client (SCP overlay messages)
 - `land-dots.js` — Auto-generated lat/lon pairs for continent dot rendering (from world-atlas land-110m, public domain). Do not edit by hand.
+- `Procfile` — Heroku deployment (web dyno runs `node server.js`)
 
 ## Data sources
 
-Two live APIs, no fake/simulated data:
+Three live sources, no fake/simulated data:
+
+### Stellar overlay network (via `server.js`)
+- Connects as watcher peer to top-ranked validators using `@stellarbeat/js-stellar-node-connector`
+- Receives real SCP messages: nominate, prepare, confirm, externalize
+- Forwards to browser clients via WebSocket
+- Validator IPs fetched from Radar API at startup
+- Auto-reconnects on disconnect
 
 ### Horizon (`horizon.stellar.org`)
 - **SSE ledger stream** (`/ledgers?cursor=now`) — real-time ledger close events every ~5s
-- **TPS** — computed from actual `successful_transaction_count / close_time_delta`
-- **Sparkline** — real TPS history, seeded from last 30 ledgers on load
 - **Fee stats** (`/fee_stats`) — ledger capacity usage, refreshed every 30s
 
 ### Obsrvr Radar (`radar.withobsrvr.com/api/v1`)
@@ -30,22 +37,33 @@ Two live APIs, no fake/simulated data:
 ## Key design decisions
 
 - **Tier derivation**: Tier 1 = in transitive quorum set; Tier 2 = high trust centrality or full validator; Tier 3 = community
-- **SCP arcs**: Fire on real ledger close events along real quorum set edges. Arc count proportional to actual transaction volume. Connections are real; timing is event-driven from Horizon.
-- **No fake data**: Every number on screen comes from a live API. Nothing is fabricated or simulated.
-- **No build step**: Drop into any static file server and it works
+- **SCP arcs**: Driven by real overlay messages. All SCP types (nominate, prepare, confirm, externalize) trigger arcs. Rate capped by user-adjustable slider (default 20/s).
+- **Graceful fallback**: Without overlay bridge (static-file mode), falls back to Horizon ledger-close events on real quorum edges
+- **No fake data**: Every number on screen comes from a live API
+- **Globe orientation**: Auto-computes initial rotation to face the longitude with the most validators
 
 ## Running locally
 
 ```sh
-python3 -m http.server 8742
-# or
+npm install
+npm start          # Full stack: overlay bridge + static files on :8742
+```
+
+Or static-only (Horizon fallback, no SCP overlay):
+```sh
 npx serve .
 ```
 
-Then open `http://localhost:8742`.
+## Deployment
+
+Heroku (sdf team), persistent dyno for overlay connections:
+```sh
+git push heroku main
+```
 
 ## Conventions
 
 - Commit frequently after each logical unit of work
-- No npm/node dependencies — vanilla JS only, CDN for Three.js
 - Skip GPG signing on commits (`git -c commit.gpgsign=false commit`)
+- Frontend is vanilla JS (no framework, no build step). Three.js via CDN.
+- Server dependencies: `@stellarbeat/js-stellar-node-connector`, `@stellar/stellar-base`, `ws`
